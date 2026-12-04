@@ -18,3 +18,23 @@ test('brand/model hierarchy, empty models and count validation',()=>{
  assert.throws(()=>makeData(previous,tasks.map(t=>t.taskId==='1'?{...t,subTaskCount:'2'}:t),details));
 });
 test('asset requests reject foreign hosts without leaking API credentials',async()=>{await assert.rejects(loadAssets({docs:[{images:[{url:'https://example.org/a.png'}]}],assets:{}},{assets:{}}));});
+
+test('confirmed deletions do not block updates; incomplete listings and failures preserve data',async()=>{
+ const {reconcileDeleted}=require('./sync.cjs');
+ const previous={docs:[{id:'11',body:'keep'},{id:'12',body:'deleted'}],models:[{id:'1',postId:'21'},{id:'2',postId:'22'}]};
+ const before=structuredClone(previous),tasks=[{taskId:'1',postId:'21'},{taskId:'3',postId:'11'}],calls=[];
+ const result=await reconcileDeleted(previous,tasks,async id=>{calls.push(id);return null;});
+ assert.deepEqual(calls,['12','22']);assert.deepEqual(result.docs,[previous.docs[0]]);assert.deepEqual(result.models,[previous.models[0]]);assert.deepEqual(previous,before);
+ await assert.rejects(reconcileDeleted(previous,tasks,async()=>({postId:'12'})),/still exists/);
+ await assert.rejects(reconcileDeleted(previous,tasks,async()=>{throw Error('permission denied');}),/permission denied/);
+});
+
+test('only the verified Flow NOT_EXISTS_ERROR response confirms a deleted post',async t=>{
+ const {api}=require('./sync.cjs');
+ const mock=t.mock.method(global,'fetch');
+ mock.mock.mockImplementation(async()=>new Response(JSON.stringify({response:{success:false,error:{code:'NOT_EXISTS_ERROR'}}}),{status:200}));
+ assert.equal(await api('/user/posts/12','test',{allowMissing:true}),null);
+ await assert.rejects(api('/user/posts/12','test'),/Flow API request failed/);
+ mock.mock.mockImplementation(async()=>new Response(JSON.stringify({response:{success:false,error:{code:'ACCESS_DENIED'}}}),{status:403}));
+ await assert.rejects(api('/user/posts/12','test',{allowMissing:true}),/Flow API request failed/);
+});

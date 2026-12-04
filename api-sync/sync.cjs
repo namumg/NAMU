@@ -44,12 +44,26 @@ function makeData(previous,tasks,details){
  for(const m of models){const t=byId.get(m.id);assert.equal(docs.filter(d=>d.modelId===m.id).length,Number(t.subTaskCount),'Incomplete children: '+m.title);}
  return {projectId:PROJECT,fetchedAt:previous.fetchedAt,brands:[...new Set([...previous.brands,...models.map(m=>m.brand)])],models,docs,assets:{},expectedRows:tasks.length};
 }
-async function api(endpoint,key){
+async function api(endpoint,key,{allowMissing=false}={}){
  for(let attempt=0;attempt<4;attempt++){
   const r=await fetch('https://api.flow.team'+endpoint,{headers:{'x-flow-api-key':key},signal:AbortSignal.timeout(45000),redirect:'error'});
   if((r.status===429||r.status>=500)&&attempt<3){await new Promise(r=>setTimeout(r,2000*2**attempt));continue;}
-  const j=await r.json();assert.ok(r.ok&&j.response?.success,'Flow API request failed ('+r.status+'): '+endpoint);return j.response.data;
+  const j=await r.json();
+  if(allowMissing&&r.ok&&j.response?.success===false&&j.response?.error?.code==='NOT_EXISTS_ERROR')return null;
+  assert.ok(r.ok&&j.response?.success,'Flow API request failed ('+r.status+'): '+endpoint);return j.response.data;
  }
+}
+// A missing list entry alone is not proof of deletion. Confirm it with the detail API.
+async function reconcileDeleted(previous,tasks,readDetail){
+ const posts=new Set(tasks.map(t=>t.postId)),models=new Set(tasks.map(t=>t.taskId));
+ const missing=[...previous.docs.filter(d=>!posts.has(d.id)).map(d=>d.id),...previous.models.filter(m=>!models.has(m.id)).map(m=>m.postId)];
+ const deleted=new Set();
+ for(const id of new Set(missing)){
+  assert.ok(id,'Missing previous post ID');
+  assert.equal(await readDetail(id),null,'Published item absent from listing but still exists: '+id);
+  deleted.add(id);
+ }
+ return {...previous,docs:previous.docs.filter(d=>!deleted.has(d.id)),models:previous.models.filter(m=>!deleted.has(m.postId))};
 }
 async function collectTasks(key){let cursor=0,out=[];const seen=new Set();for(let i=0;i<1000;i++){
  assert.ok(!seen.has(cursor),'Repeated pagination cursor');seen.add(cursor);
@@ -74,7 +88,8 @@ async function main(){
  for(const task of tasks)details.push(await api('/user/posts/'+task.postId,key));
  const split=partition(tasks,details);
  const publicPrevious={...previous,brands:previous.brands.filter(b=>b!==GROUP),models:previous.models.filter(m=>!split.privateIds.has(m.id)),docs:previous.docs.filter(d=>!split.privatePostIds.has(d.id))};
- const collected=makeData(publicPrevious,split.publicTasks,split.publicDetails);
+ const reconciled=await reconcileDeleted(publicPrevious,tasks,id=>api('/user/posts/'+id,key,{allowMissing:true}));
+ const collected=makeData(reconciled,split.publicTasks,split.publicDetails);
  const next={...previous,...collected,models:collected.models.map(m=>({...previous.models.find(p=>p.id===m.id),...m})),docs:collected.docs.map(d=>({...previous.docs.find(p=>p.id===d.id),...d}))};await loadAssets(next,previous);
  const detailMap=new Map(details.map(d=>[d.postId,d]));
  const internal={...(process.env.NAMU_SYNC_TOKEN?{syncToken:process.env.NAMU_SYNC_TOKEN}:{}),docs:split.privateTasks.map(t=>{const d=detailMap.get(t.postId);assert.equal(d.projectId,PROJECT);return {id:d.postId,parentId:t.upTaskId,title:d.title,...parseContent(d),author:d.registerName||'',date:d.registeredDateTime||'',editedDateTime:d.editedDateTime||'',attachments:d.attachments||[],url:d.connectUrl||'https://flow.team/main.act?detail='+PROJECT+'|'+d.postId};}),assets:{}};
@@ -91,5 +106,5 @@ async function main(){
  console.log(JSON.stringify({changed:!unchanged,documents:next.docs.length,models:next.models.length,images:Object.keys(next.assets).length}));
  if(process.env.GITHUB_OUTPUT)fs.appendFileSync(process.env.GITHUB_OUTPUT,'changed='+!unchanged+'\n');
 }
-module.exports={readSource,replaceSource,parseContent,makeData,fingerprint,loadAssets};
+module.exports={readSource,replaceSource,parseContent,makeData,fingerprint,loadAssets,reconcileDeleted,api};
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1;});
