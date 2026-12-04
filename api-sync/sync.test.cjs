@@ -35,6 +35,8 @@ test('only the verified Flow NOT_EXISTS_ERROR response confirms a deleted post',
  mock.mock.mockImplementation(async()=>new Response(JSON.stringify({response:{success:false,error:{code:'NOT_EXISTS_ERROR'}}}),{status:200}));
  assert.equal(await api('/user/posts/12','test',{allowMissing:true}),null);
  await assert.rejects(api('/user/posts/12','test'),/Flow API request failed/);
+ mock.mock.mockImplementation(async()=>new Response(JSON.stringify({response:{success:false,error:{code:'NOT_EXISTS_ERROR'}}}),{status:412}));
+ assert.equal(await api('/user/posts/12','test',{allowMissing:true}),null);
  mock.mock.mockImplementation(async()=>new Response(JSON.stringify({response:{success:false,error:{code:'ACCESS_DENIED'}}}),{status:403}));
  await assert.rejects(api('/user/posts/12','test',{allowMissing:true}),/Flow API request failed/);
 });

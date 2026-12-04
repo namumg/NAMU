@@ -49,7 +49,7 @@ async function api(endpoint,key,{allowMissing=false}={}){
   const r=await fetch('https://api.flow.team'+endpoint,{headers:{'x-flow-api-key':key},signal:AbortSignal.timeout(45000),redirect:'error'});
   if((r.status===429||r.status>=500)&&attempt<3){await new Promise(r=>setTimeout(r,2000*2**attempt));continue;}
   const j=await r.json();
-  if(allowMissing&&r.ok&&j.response?.success===false&&j.response?.error?.code==='NOT_EXISTS_ERROR')return null;
+  if(allowMissing&&(r.ok||r.status===412)&&j.response?.success===false&&j.response?.error?.code==='NOT_EXISTS_ERROR')return null;
   assert.ok(r.ok&&j.response?.success,'Flow API request failed ('+r.status+'): '+endpoint);return j.response.data;
  }
 }
